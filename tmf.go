@@ -162,35 +162,64 @@ type tmfLoader struct {
 
 // readEntry returns an entry's unpacked bytes, capped by the total unpacked
 // budget, and refuses DTDs. The declared uncompressed size is never trusted;
-// the budget is checked while streaming.
+// the budget is checked while streaming. The entry is decompressed twice:
+// once to measure it against the remaining budget without keeping anything,
+// so a bomb is refused at a few KB of memory, and once into an exactly sized
+// buffer, so the peak stays near the cap instead of near the cap plus the
+// copies append growth would make on the way there.
 func (l *tmfLoader) readEntry(f *zip.File) ([]byte, error) {
+	n, err := l.measureEntry(f)
+	if err != nil {
+		return nil, err
+	}
 	rc, err := f.Open()
 	if err != nil {
 		return nil, errErr("cannot read 3MF part %s: %v", sanitizeForPrint(f.Name), err)
 	}
 	defer rc.Close()
-	buf := make([]byte, 0, 64*1024)
+	buf := make([]byte, n)
+	if _, rerr := io.ReadFull(rc, buf); rerr != nil {
+		if rerr == io.EOF || rerr == io.ErrUnexpectedEOF {
+			return nil, errErr("cannot read 3MF part %s: part shrank between reads", sanitizeForPrint(f.Name))
+		}
+		return nil, errErr("cannot read 3MF part %s: %v", sanitizeForPrint(f.Name), rerr)
+	}
+	return l.checkPart(f, buf)
+}
+
+// measureEntry decompresses an entry without keeping it, counting it against
+// the total unpacked budget and refusing to go past it.
+func (l *tmfLoader) measureEntry(f *zip.File) (int64, error) {
+	rc, err := f.Open()
+	if err != nil {
+		return 0, errErr("cannot read 3MF part %s: %v", sanitizeForPrint(f.Name), err)
+	}
+	defer rc.Close()
 	tmp := make([]byte, 32*1024)
+	var n int64
 	for {
-		n, rerr := rc.Read(tmp)
-		if n > 0 {
-			l.expanded += int64(n)
+		rn, rerr := rc.Read(tmp)
+		if rn > 0 {
+			n += int64(rn)
+			l.expanded += int64(rn)
 			if l.expanded > l.lim.Max3MFBytes() {
-				return nil, errErr("3MF unpacked XML exceeds %d bytes (zip-bomb guard)", l.lim.Max3MFBytes())
+				return 0, errErr("3MF unpacked XML exceeds %d bytes (zip-bomb guard)", l.lim.Max3MFBytes())
 			}
-			buf = append(buf, tmp[:n]...)
 		}
 		if rerr == io.EOF {
-			break
+			return n, nil
 		}
 		if rerr != nil {
-			return nil, errErr("cannot read 3MF part %s: %v", sanitizeForPrint(f.Name), rerr)
+			return 0, errErr("cannot read 3MF part %s: %v", sanitizeForPrint(f.Name), rerr)
 		}
-		if n == 0 {
-			return nil, errErr("cannot read 3MF part %s: empty read", sanitizeForPrint(f.Name))
+		if rn == 0 {
+			return 0, errErr("cannot read 3MF part %s: empty read", sanitizeForPrint(f.Name))
 		}
 	}
-	// Refuse DTDs anywhere in any XML part.
+}
+
+// checkPart refuses DTDs anywhere in any XML part.
+func (l *tmfLoader) checkPart(f *zip.File, buf []byte) ([]byte, error) {
 	if bytes.Contains(buf, []byte("<!DOCTYPE")) || bytes.Contains(buf, []byte("<!ENTITY")) {
 		return nil, errErr("3MF part %s contains a DTD, which is not supported", sanitizeForPrint(f.Name))
 	}

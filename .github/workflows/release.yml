@@ -109,12 +109,18 @@ jobs:
         if: steps.gate.outputs.skip != '1'
         run: RND2_VERSION="${{ steps.ver.outputs.version }}" sh build.sh release
 
-      - name: Diff the Linux render against the goldens
+      - name: Diff the Linux renders against the goldens
         if: steps.gate.outputs.skip != '1'
         run: |
           set -eu
-          ./dist/rndr2-linux-amd64 -s 40x16 -p testdata/crystal.stl > "$RUNNER_TEMP/crystal.txt"
-          diff -u testdata/golden/crystal_ascii_both_40x16.txt "$RUNNER_TEMP/crystal.txt"
+          # COLORTERM is pinned empty so the blocks render is always the
+          # 256-colour one the golden was captured with.
+          for style in ascii braille blocks; do
+            COLORTERM='' ./dist/rndr2-linux-amd64 -c "$style" -s 40x16 -p \
+              testdata/crystal.stl > "$RUNNER_TEMP/crystal-$style.txt"
+            diff -u "testdata/golden/crystal_${style}_both_40x16.txt" \
+              "$RUNNER_TEMP/crystal-$style.txt"
+          done
 
       - name: Attest build provenance
         if: steps.gate.outputs.skip != '1'

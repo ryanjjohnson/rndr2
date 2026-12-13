@@ -64,6 +64,18 @@ func TestGoldenCrystalASCII(t *testing.T) {
 	checkGolden(t, "crystal_ascii_both_40x16.txt", renderASCII(t, m, 40, 16, ModeBoth, false))
 }
 
+func TestGoldenCrystalBraille(t *testing.T) {
+	m := loadTest(t, "crystal.stl", 30)
+	checkGolden(t, "crystal_braille_both_40x16.txt", renderStyle(t, m, 40, 16, ModeBoth, CharsBraille, View{Zoom: 1}, false))
+}
+
+func TestGoldenCrystalBlocks(t *testing.T) {
+	m := loadTest(t, "crystal.stl", 30)
+	// renderOpts builds the encoder with an empty COLORTERM, so the golden
+	// is the 256-colour rendering whatever the test host's environment.
+	checkGolden(t, "crystal_blocks_both_40x16.txt", renderStyle(t, m, 40, 16, ModeBoth, CharsBlocks, View{Zoom: 1}, false))
+}
+
 func renderASCII(t *testing.T, m *Mesh, cols, rows int, mode Mode, invert bool) []byte {
 	t.Helper()
 	o := renderOpts(cols, rows, mode, CharsASCII, View{Zoom: 1}, invert)

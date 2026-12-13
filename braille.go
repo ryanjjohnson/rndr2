@@ -14,11 +14,15 @@ import "strings"
 //	2 5
 //	3 6
 //	7 8
+//
+// Dot n carries the bit 1<<(n-1); the table places each dot where the
+// Unicode chart places it, so a sample's position in the cell is exactly
+// the position its dot is drawn.
 var dotBit = [4][2]byte{
-	{0x01, 0x20},
-	{0x02, 0x40},
-	{0x04, 0x80},
-	{0x08, 0x10},
+	{0x01, 0x08}, // dots 1, 4
+	{0x02, 0x10}, // dots 2, 5
+	{0x04, 0x20}, // dots 3, 6
+	{0x40, 0x80}, // dots 7, 8
 }
 
 // bayer4 is the 4x4 ordered-dither matrix.

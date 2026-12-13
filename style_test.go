@@ -42,6 +42,51 @@ func TestBrailleOutputContract(t *testing.T) {
 	}
 }
 
+// TestBrailleDotLayout pins the sample-to-dot mapping to the Unicode
+// braille chart: the sample at (col, row) inside a cell must light the dot
+// the chart draws at that position (dot n carries the bit 1<<(n-1)):
+//
+//	1 4
+//	2 5
+//	3 6
+//	7 8
+//
+// The expectations below are written from the chart, not from the
+// encoder's table, so a permuted dotBit fails here.
+func TestBrailleDotLayout(t *testing.T) {
+	chart := [4][2]byte{
+		{0x01, 0x08},
+		{0x02, 0x10},
+		{0x04, 0x20},
+		{0x40, 0x80},
+	}
+	for dy := 0; dy < 4; dy++ {
+		for dx := 0; dx < 2; dx++ {
+			fr := &Frame{
+				Cols: 1, Rows: 1, SW: 2, SH: 4,
+				Face:     make([]int32, 8),
+				EdgeChar: make([]uint8, 8),
+			}
+			for i := range fr.Face {
+				fr.Face[i] = -1
+			}
+			fr.EdgeChar[dy*fr.SW+dx] = 1
+			out := []rune(string((&brailleEncoder{}).Encode(fr)))
+			want := rune(0x2800) + rune(chart[dy][dx])
+			if len(out) != 2 || out[0] != want || out[1] != '\n' {
+				t.Errorf("sample (col %d, row %d): got %U, want %U", dx, dy, firstRune(out), want)
+			}
+		}
+	}
+}
+
+func firstRune(rs []rune) rune {
+	if len(rs) == 0 {
+		return 0
+	}
+	return rs[0]
+}
+
 func TestBrailleDrawsDots(t *testing.T) {
 	m := loadTest(t, "crystal.stl", 30)
 	out := renderStyle(t, m, 40, 16, ModeBoth, CharsBraille, View{Zoom: 1}, false)

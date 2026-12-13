@@ -27,6 +27,9 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      skip: ${{ steps.gate.outputs.skip }}
+      tag: ${{ steps.ver.outputs.tag }}
     env:
       GITHUB_TOKEN: ${{ github.token }}
     steps:
@@ -141,3 +144,63 @@ jobs:
             --target "$GITHUB_SHA"
           echo "### $tag" >> "$GITHUB_STEP_SUMMARY"
           gh release view "$tag" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"
+
+  # The last thing a release does: adopt it into the Homebrew tap. The
+  # deploy key is the only credential this job holds, and its token is
+  # read-only; everything it pushes is a formula the tap's own script
+  # generated after verifying checksums and build provenance.
+  tap:
+    needs: release
+    if: needs.release.outputs.skip != '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: tap-update
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Set up the deploy key
+        env:
+          KEY: ${{ secrets.TAP_DEPLOY_KEY }}
+        run: |
+          set -eu
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/tap_key"
+          chmod 600 "$RUNNER_TEMP/tap_key"
+          # Pin GitHub's SSH host key instead of trusting a bare keyscan:
+          # fetch the published keys over TLS and require the pinned
+          # ED25519 fingerprint to be among them.
+          pinned='SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU'
+          curl -sf https://api.github.com/meta -o "$RUNNER_TEMP/meta.json"
+          key=$(jq -r '.ssh_keys[] | select(startswith("ssh-ed25519"))' "$RUNNER_TEMP/meta.json")
+          fp=$(printf '%s\n' "$key" | ssh-keygen -lf - | awk '{print $2}')
+          if [ "$fp" != "$pinned" ]; then
+            echo "github.com host key is not the pinned one: $fp" >&2
+            exit 1
+          fi
+          printf '%s\n' "$key" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Adopt the release into the tap
+        run: |
+          set -eu
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/tap_key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes"
+          git clone --quiet ssh://git@github.com/ryanjjohnson/homebrew-rndr2.git tap
+          cd tap
+          ./update-formula.sh "${{ needs.release.outputs.tag }}"
+          if git diff --quiet -- Formula/rndr2.rb
+          then
+            echo "formula already up to date"
+            rm -f "$RUNNER_TEMP/tap_key"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/rndr2.rb
+          git commit -m "rndr2 ${{ needs.release.outputs.tag }}"
+          git push origin main
+          rm -f "$RUNNER_TEMP/tap_key"

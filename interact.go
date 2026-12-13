@@ -228,10 +228,10 @@ func handleKeys(chunk []byte, view *View, mode *Mode, chars *Chars, encoder *Enc
 		case 'm':
 			*mode = nextMode(*mode)
 		case 'c':
-			next, err := cycleChars(*chars)
+			next, err := cycleChars(*chars, opts.colorTerm)
 			if err == nil {
 				*chars = next
-				*encoder, err = newEncoder(next, opts.invert)
+				*encoder, err = newEncoder(next, opts.invert, opts.colorTerm)
 				if err != nil {
 					*notice = err.Error()
 				}
@@ -271,9 +271,9 @@ func nextMode(m Mode) Mode {
 	return Mode((int(m) + 1) % 5)
 }
 
-func cycleChars(c Chars) (Chars, error) {
+func cycleChars(c Chars, colorterm string) (Chars, error) {
 	next := Chars((int(c) + 1) % 3)
-	if _, err := newEncoder(next, false); err != nil {
+	if _, err := newEncoder(next, false, colorterm); err != nil {
 		return c, err
 	}
 	return next, nil

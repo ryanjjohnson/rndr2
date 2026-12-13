@@ -17,7 +17,7 @@ func renderOpts(cols, rows int, mode Mode, chars Chars, v View, invert bool) *Op
 		cols: cols, rows: rows, mode: mode, chars: chars,
 		view: v, limits: DefaultLimits(), crease: 30, aspect: 2.0,
 	}
-	enc, err := newEncoder(chars, invert)
+	enc, err := newEncoder(chars, invert, "")
 	if err != nil {
 		panic(err)
 	}

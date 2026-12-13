@@ -8,12 +8,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // The fuzz targets below cover every way data gets in. Each one fails on a
 // panic, on output outside what the style allows, on a frame wider than
 // asked for, on a terminal left unrestored, and on a small input being slow.
-// Stage 5 adds the exact braille and blocks output checks.
 
 func fuzzSeeds(paths ...string) [][]byte {
 	out := make([][]byte, 0, len(paths))
@@ -35,7 +35,7 @@ func allSeeds(f *testing.F, paths ...string) {
 
 // renderCombo renders m at cols x rows in one mode and style.
 func renderCombo(m *Mesh, mode Mode, style Chars, cols, rows int) ([]byte, error) {
-	enc, err := newEncoder(style, false)
+	enc, err := newEncoder(style, false, "")
 	if err != nil {
 		return nil, err
 	}
@@ -56,30 +56,69 @@ func renderCombo(m *Mesh, mode Mode, style Chars, cols, rows int) ([]byte, error
 
 // checkFrameOutput verifies the invariants a style's output must hold:
 // no line wider than the frame, and only characters the style allows.
+// Blocks output may carry SGR colour codes; they are stripped before the
+// width and character checks, and any other escape sequence is an error.
 func checkFrameOutput(style Chars, out []byte, cols int) error {
 	for _, line := range strings.Split(string(out), "\n") {
-		if len(line) > cols {
-			return fmt.Errorf("line %d bytes wide, frame is %d columns", len(line), cols)
+		plain, err := stripSGR(line)
+		if err != nil {
+			return err
 		}
-	}
-	switch style {
-	case CharsASCII:
-		for i, c := range string(out) {
-			if !strings.ContainsRune(asciiCharset, c) {
-				return fmt.Errorf("illegal character %q at %d", c, i)
+		if w := utf8.RuneCountInString(plain); w > cols {
+			return fmt.Errorf("line %d cells wide, frame is %d columns", w, cols)
+		}
+		for i, c := range plain {
+			switch style {
+			case CharsASCII:
+				if !strings.ContainsRune(asciiCharset, c) {
+					return fmt.Errorf("illegal character %q at %d", c, i)
+				}
+			case CharsBraille:
+				// Blank cells are spaces; U+2800 (no dots) never appears.
+				if c != ' ' && (c < 0x2801 || c > 0x28FF) {
+					return fmt.Errorf("illegal braille character %q at %d", c, i)
+				}
+			case CharsBlocks:
+				if c != ' ' && c != blockTop && c != blockBottom && c != blockFull {
+					return fmt.Errorf("illegal block character %q at %d", c, i)
+				}
 			}
 		}
 	}
-	// CharsBraille and CharsBlocks get their exact character checks in
-	// stage 5, when the encoders exist.
 	return nil
+}
+
+// stripSGR removes SGR colour sequences (ESC [ ... m) from a line. Any
+// other escape sequence is an error: the encoders only ever emit SGR.
+func stripSGR(s string) (string, error) {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] != 0x1b {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		if i+1 >= len(s) || s[i+1] != '[' {
+			return "", fmt.Errorf("unexpected escape at %d", i)
+		}
+		j := i + 2
+		for j < len(s) && (s[j] == ';' || (s[j] >= '0' && s[j] <= '9')) {
+			j++
+		}
+		if j >= len(s) || s[j] != 'm' {
+			return "", fmt.Errorf("malformed escape at %d", i)
+		}
+		i = j + 1
+	}
+	return b.String(), nil
 }
 
 var allModes = []Mode{ModeBoth, ModeWire, ModeMesh, ModeXray, ModeShade}
 var allStyles = []Chars{CharsASCII, CharsBraille, CharsBlocks}
 
 // checkMeshRenders renders m in every mode and every style and checks the
-// output. Styles not available in this build must fail with "not available".
+// output.
 func checkMeshRenders(t *testing.T, m *Mesh) {
 	t.Helper()
 	start := time.Now()
@@ -87,9 +126,6 @@ func checkMeshRenders(t *testing.T, m *Mesh) {
 		for _, style := range allStyles {
 			out, err := renderCombo(m, mode, style, 40, 16)
 			if err != nil {
-				if strings.Contains(err.Error(), "not available") {
-					continue
-				}
 				t.Errorf("mode %v style %v: %v", mode, style, err)
 				continue
 			}
@@ -377,8 +413,6 @@ func FuzzView(f *testing.F) {
 					if err := checkFrameOutput(style, []byte(out), 40); err != nil {
 						t.Errorf("mode %v style %v view %v: %v", mode, style, nums, err)
 					}
-				case code == 1 && strings.Contains(sys.stderr.String(), "not available"):
-					// Style not in this build; fine until stage 5.
 				default:
 					t.Fatalf("mode %v style %v: exit %d: %s", mode, style, code, sys.stderr.String())
 				}

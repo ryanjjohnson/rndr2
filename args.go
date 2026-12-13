@@ -109,9 +109,10 @@ type Options struct {
 
 	outFile string
 
-	crease float64
-	aspect float64
-	invert bool
+	crease    float64
+	aspect    float64
+	invert    bool
+	colorTerm string // COLORTERM: "truecolor", "24bit", or ""
 
 	maxTri int
 	limits Limits
@@ -378,14 +379,24 @@ func parseArgs(sys System) (*Options, error) {
 		return nil, usageErrf("-o needs print mode (give -p or view numbers)")
 	}
 
-	// Frame size.
+	// Frame size. Precedence: -s, then the fzf preview environment (print
+	// mode only), then the terminal, then 80x24.
 	if opts.cols == 0 {
-		if c, r, ok := sys.TermSize(); ok && c > 0 && r > 0 {
-			opts.cols, opts.rows = c, r
-			opts.rowsAuto = false
-		} else {
-			opts.cols, opts.rows = 80, 24
+		c, r, ok := 0, 0, false
+		if !opts.interactive {
+			c, r, ok = fzfPreviewSize(sys, opts.limits)
 		}
+		if !ok {
+			c, r, ok = sys.TermSize()
+			if !ok || c <= 0 || r <= 0 {
+				ok, c, r = false, 0, 0
+			}
+		}
+		if !ok {
+			c, r = 80, 24
+		}
+		opts.cols, opts.rows = c, r
+		opts.rowsAuto = false
 	}
 	if opts.rowsAuto {
 		// Rows will follow the model; start from a generous placeholder.
@@ -412,12 +423,29 @@ func parseArgs(sys System) (*Options, error) {
 		}
 	}
 
-	enc, err := newEncoder(opts.chars, opts.invert)
+	opts.colorTerm = sys.Env("COLORTERM")
+
+	enc, err := newEncoder(opts.chars, opts.invert, opts.colorTerm)
 	if err != nil {
 		return nil, err
 	}
 	opts.encoder = enc
 	return opts, nil
+}
+
+// fzfPreviewSize reads the frame size fzf advertises for its previews. Only
+// values inside the frame limits count; anything else is ignored so a stale
+// or odd environment cannot break the preview.
+func fzfPreviewSize(sys System, lim Limits) (cols, rows int, ok bool) {
+	c, err := strconv.Atoi(sys.Env("FZF_PREVIEW_COLUMNS"))
+	if err != nil || c < 1 || c > lim.MaxFrameCols {
+		return 0, 0, false
+	}
+	r, err := strconv.Atoi(sys.Env("FZF_PREVIEW_LINES"))
+	if err != nil || r < 1 || r > lim.MaxFrameRows {
+		return 0, 0, false
+	}
+	return c, r, true
 }
 
 func parseNumber(s string) (float64, error) {

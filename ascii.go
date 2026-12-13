@@ -9,12 +9,17 @@ type Encoder interface {
 	Encode(fr *Frame) []byte
 }
 
-func newEncoder(c Chars, invert bool) (Encoder, error) {
+// newEncoder builds the encoder for a style. colorterm is the COLORTERM
+// environment value: "truecolor" or "24bit" selects 24-bit colour for the
+// blocks style, anything else uses the 256-colour palette.
+func newEncoder(c Chars, invert bool, colorterm string) (Encoder, error) {
 	switch c {
 	case CharsASCII:
 		return &asciiEncoder{invert: invert}, nil
-	case CharsBraille, CharsBlocks:
-		return nil, errErr("style %s is not available in this build", c)
+	case CharsBraille:
+		return &brailleEncoder{invert: invert}, nil
+	case CharsBlocks:
+		return &blocksEncoder{colorterm: colorterm}, nil
 	}
 	return nil, errErr("unknown style")
 }

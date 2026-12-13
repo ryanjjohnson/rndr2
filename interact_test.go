@@ -94,14 +94,14 @@ func TestInteractiveCycleMode(t *testing.T) {
 	}
 }
 
-func TestInteractiveCycleCharsUnavailable(t *testing.T) {
+func TestInteractiveCycleChars(t *testing.T) {
 	sys := interactiveSetup(t, "c", "q")
 	code, out, _ := runFake(t, sys)
 	if code != 0 {
 		t.Fatalf("exit %d", code)
 	}
-	if !strings.Contains(out, "not available") {
-		t.Fatalf("expected a notice about braille, got: %q", tail(out, 300))
+	if !strings.Contains(out, "braille") {
+		t.Fatalf("style did not cycle to braille, got: %q", tail(out, 300))
 	}
 }
 

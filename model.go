@@ -93,7 +93,14 @@ func (m *weldMap) addOrGet(key []byte, val uint32) (uint32, bool) {
 	}
 }
 
+// insert places key at slot h, probing past occupied ones. The probe is
+// what makes grow() safe: it rehashes every key into its home slot, and
+// two home slots can coincide; writing without probing would silently
+// overwrite the earlier key and lose its weld.
 func (m *weldMap) insert(h uint64, key []byte, val uint32) {
+	for m.keys[h] != nil {
+		h = (h + 1) & (m.cap - 1)
+	}
 	cp := make([]byte, len(key))
 	copy(cp, key)
 	m.keys[h] = cp

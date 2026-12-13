@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"strings"
 	"testing"
 )
@@ -110,6 +111,35 @@ func TestAttackHashFlooding(t *testing.T) {
 	}
 	if len(b.m.Verts) != n {
 		t.Fatalf("want %d vertices, got %d", n, len(b.m.Verts))
+	}
+}
+
+// TestWeldMapRebuildKeepsEveryKey is the deterministic sibling of
+// TestAttackHashFlooding. That one draws a random seed per run and only
+// failed on unlucky ones; this rebuilds a seeded map over enough keys that
+// home-slot collisions are certain and checks every key afterwards, so a
+// weld lost in a rebuild fails on the first seed. The rebuild used to write
+// each key into its home slot without probing, so two keys sharing a home
+// slot overwrote each other and the earlier key disappeared.
+func TestWeldMapRebuildKeepsEveryKey(t *testing.T) {
+	const n = 4096
+	for seed := uint64(1); seed <= 64; seed++ {
+		m := newWeldMap(0)
+		m.seed = seed
+		keys := make([][24]byte, n)
+		for i := 0; i < n; i++ {
+			binary.LittleEndian.PutUint64(keys[i][:], uint64(i))
+			got, added := m.addOrGet(keys[i][:], uint32(i))
+			if !added || got != uint32(i) {
+				t.Fatalf("seed %d: fresh key %d: added=%v got=%d", seed, i, added, got)
+			}
+		}
+		for i := 0; i < n; i++ {
+			got, added := m.addOrGet(keys[i][:], 0xDEAD)
+			if added || got != uint32(i) {
+				t.Fatalf("seed %d: key %d lost in a rebuild (added=%v got=%d)", seed, i, added, got)
+			}
+		}
 	}
 }
 

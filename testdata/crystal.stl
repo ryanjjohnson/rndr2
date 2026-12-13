@@ -1,0 +1,86 @@
+solid crystal
+  facet normal 0.661078 0.661078 0.354898
+    outer loop
+      vertex 0.300000 0.200000 1.400000
+      vertex 0.965926 0.258819 0.050000
+      vertex 0.258819 0.965926 0.050000
+    endloop
+  endfacet
+  facet normal 0.567435 0.567435 -0.596686
+    outer loop
+      vertex -0.200000 -0.100000 -1.400000
+      vertex 0.258819 0.965926 0.050000
+      vertex 0.965926 0.258819 0.050000
+    endloop
+  endfacet
+  facet normal -0.295835 0.826934 0.478187
+    outer loop
+      vertex 0.300000 0.200000 1.400000
+      vertex 0.258819 0.965926 0.050000
+      vertex -0.707107 0.707107 -0.100000
+    endloop
+  endfacet
+  facet normal -0.132327 0.818152 -0.559569
+    outer loop
+      vertex -0.200000 -0.100000 -1.400000
+      vertex -0.707107 0.707107 -0.100000
+      vertex 0.258819 0.965926 0.050000
+    endloop
+  endfacet
+  facet normal -0.745133 0.292715 0.599245
+    outer loop
+      vertex 0.300000 0.200000 1.400000
+      vertex -0.707107 0.707107 -0.100000
+      vertex -0.965926 -0.258819 0.050000
+    endloop
+  endfacet
+  facet normal -0.879314 0.166311 -0.446259
+    outer loop
+      vertex -0.200000 -0.100000 -1.400000
+      vertex -0.965926 -0.258819 0.050000
+      vertex -0.707107 0.707107 -0.100000
+    endloop
+  endfacet
+  facet normal -0.524703 -0.524703 0.670354
+    outer loop
+      vertex 0.300000 0.200000 1.400000
+      vertex -0.965926 -0.258819 0.050000
+      vertex -0.258819 -0.965926 0.050000
+    endloop
+  endfacet
+  facet normal -0.644594 -0.644594 -0.411093
+    outer loop
+      vertex -0.200000 -0.100000 -1.400000
+      vertex -0.258819 -0.965926 0.050000
+      vertex -0.965926 -0.258819 0.050000
+    endloop
+  endfacet
+  facet normal 0.294733 -0.780168 0.551789
+    outer loop
+      vertex 0.300000 0.200000 1.400000
+      vertex -0.258819 -0.965926 0.050000
+      vertex 0.707107 -0.707107 -0.100000
+    endloop
+  endfacet
+  facet normal 0.150136 -0.851493 -0.502413
+    outer loop
+      vertex -0.200000 -0.100000 -1.400000
+      vertex 0.707107 -0.707107 -0.100000
+      vertex -0.258819 -0.965926 0.050000
+    endloop
+  endfacet
+  facet normal 0.861954 -0.294991 0.412330
+    outer loop
+      vertex 0.300000 0.200000 1.400000
+      vertex 0.707107 -0.707107 -0.100000
+      vertex 0.965926 0.258819 0.050000
+    endloop
+  endfacet
+  facet normal 0.787906 -0.117240 -0.604532
+    outer loop
+      vertex -0.200000 -0.100000 -1.400000
+      vertex 0.965926 0.258819 0.050000
+      vertex 0.707107 -0.707107 -0.100000
+    endloop
+  endfacet
+endsolid crystal

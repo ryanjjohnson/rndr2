@@ -1,0 +1,143 @@
+name: release
+
+# Every push to main that changes the program (Go files, go.mod, the build
+# script, testdata, or this workflow) bumps the patch version and releases;
+# pushing a v* tag releases exactly that version. README-only pushes are
+# detected and skipped, so they do not release.
+#
+# Tag pushes made by this workflow with GITHUB_TOKEN do not re-trigger it,
+# so a push-to-main run creates its tag and release in one pass.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Check that the program changed
+        id: gate
+        run: |
+          set -eu
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "skip=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          before="${{ github.event.before }}"
+          if [ -z "$before" ] || [ "$before" = "0000000000000000000000000000000000000000" ]; then
+            # New branch or force-push: treat everything as changed.
+            echo "skip=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "$before" "$GITHUB_SHA" |
+            grep -cE '^(\.github/workflows/release\.yml|build\.sh|go\.mod|.*\.go$|testdata/)' || true)
+          if [ "$changed" = "0" ]; then
+            echo "no program paths changed; nothing to release"
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Format check
+        if: steps.gate.outputs.skip != '1'
+        run: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then
+            echo "not gofmt-clean:"
+            echo "$out"
+            exit 1
+          fi
+
+      - name: Vet
+        if: steps.gate.outputs.skip != '1'
+        run: go vet ./...
+
+      - name: Race tests
+        if: steps.gate.outputs.skip != '1'
+        run: go test -race ./...
+
+      - name: Determine version
+        if: steps.gate.outputs.skip != '1'
+        id: ver
+        run: |
+          set -eu
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            latest=$(git tag -l 'v*' --sort=-v:refname | head -n 1)
+            if [ -z "$latest" ]; then
+              version=0.1.0
+            else
+              base=${latest#v}
+              major=${base%%.*}
+              rest=${base#*.}
+              minor=${rest%%.*}
+              patch=${rest##*.}
+              version="$major.$minor.$((patch + 1))"
+            fi
+          else
+            version="${GITHUB_REF#refs/tags/v}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build release binaries
+        if: steps.gate.outputs.skip != '1'
+        run: RND2_VERSION="${{ steps.ver.outputs.version }}" sh build.sh release
+
+      - name: Diff the Linux render against the goldens
+        if: steps.gate.outputs.skip != '1'
+        run: |
+          set -eu
+          ./dist/rndr2-linux-amd64 -s 40x16 -p testdata/crystal.stl > "$RUNNER_TEMP/crystal.txt"
+          diff -u testdata/golden/crystal_ascii_both_40x16.txt "$RUNNER_TEMP/crystal.txt"
+
+      - name: Attest build provenance
+        if: steps.gate.outputs.skip != '1'
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/rndr2-*
+
+      - name: Tag and publish the release
+        if: steps.gate.outputs.skip != '1'
+        run: |
+          set -eu
+          tag="${{ steps.ver.outputs.tag }}"
+          if ! git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            git tag "$tag" "$GITHUB_SHA"
+            if [ "$GITHUB_REF" = refs/heads/main ]; then
+              git push origin "$tag"
+            fi
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            # A re-run of a partially finished release: replace it, keep the tag.
+            gh release delete "$tag" --yes --cleanup-tag=false
+          fi
+          gh release create "$tag" \
+            dist/rndr2-* dist/SHA256SUMS.txt \
+            --title "$tag" \
+            --generate-notes \
+            --target "$GITHUB_SHA"
+          echo "### $tag" >> "$GITHUB_STEP_SUMMARY"
+          gh release view "$tag" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"

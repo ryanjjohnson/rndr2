@@ -12,7 +12,6 @@ var (
 	kernel32                       = syscall.NewLazyDLL("kernel32.dll")
 	procGetConsoleMode             = kernel32.NewProc("GetConsoleMode")
 	procSetConsoleMode             = kernel32.NewProc("SetConsoleMode")
-	procGetStdHandle               = kernel32.NewProc("GetStdHandle")
 	procGetConsoleScreenBufferInfo = kernel32.NewProc("GetConsoleScreenBufferInfo")
 )
 
@@ -23,8 +22,6 @@ const (
 	enableWindowInput    = 0x0008
 	enableMouseInput     = 0x0010
 	enableQuickEditMode  = 0x0040
-	stdOutputHandle      = ^uint32(11) + 1 // -11
-	stdInputHandle       = ^uint32(7) + 1  // -7
 )
 
 type coord struct{ X, Y int16 }
@@ -37,22 +34,19 @@ type consoleScreenBufferInfo struct {
 	maximumWindowSize coord
 }
 
-func stdHandle(which uint32) syscall.Handle {
-	h, _ := procGetStdHandle.Call(uintptr(which))
-	return syscall.Handle(h)
-}
+// The fd values handed to these functions are os.File.Fd() results, which on
+// Windows are the process's console handles already; no GetStdHandle mapping
+// is needed (and a redirected stream simply fails the console calls).
 
 func isTerminal(fd uintptr) bool {
 	var mode uint32
-	h := stdHandle(uint32(fd))
-	r, _, _ := procGetConsoleMode.Call(uintptr(h), uintptr(unsafe.Pointer(&mode)))
+	r, _, _ := procGetConsoleMode.Call(fd, uintptr(unsafe.Pointer(&mode)))
 	return r != 0
 }
 
 func termSize(fd uintptr) (int, int, bool) {
 	var info consoleScreenBufferInfo
-	h := stdHandle(uint32(fd))
-	r, _, _ := procGetConsoleScreenBufferInfo.Call(uintptr(h), uintptr(unsafe.Pointer(&info)))
+	r, _, _ := procGetConsoleScreenBufferInfo.Call(fd, uintptr(unsafe.Pointer(&info)))
 	if r == 0 || info.size.X <= 0 || info.size.Y <= 0 {
 		return 0, 0, false
 	}
@@ -66,7 +60,7 @@ func consoleMode(h syscall.Handle) (uint32, bool) {
 }
 
 func makeRaw(fd int) (func(), error) {
-	h := stdHandle(uint32(fd))
+	h := syscall.Handle(fd)
 	mode, ok := consoleMode(h)
 	if !ok {
 		return nil, errErr("cannot read console mode")

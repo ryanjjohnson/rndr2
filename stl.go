@@ -138,8 +138,16 @@ func parseBinarySTL(data []byte, lim Limits, crease float64) (*Mesh, error) {
 // parseASCIIStl parses ASCII STL from a complete buffer with a tolerant
 // token state machine. Lines are capped at lim.MaxLineBytes.
 func parseASCIIStl(data []byte, lim Limits, crease float64) (*Mesh, error) {
+	return parseASCIIStlStream(bytes.NewReader(data), lim, crease)
+}
+
+// parseASCIIStlStream parses ASCII STL from a stream, capping total input at
+// the input cap and lines at lim.MaxLineBytes. It stops at the first
+// "endsolid", so a valid model never needs the rest of the stream.
+func parseASCIIStlStream(r io.Reader, lim Limits, crease float64) (*Mesh, error) {
 	b := newMeshBuilder(4096)
-	sc := bufio.NewScanner(bytes.NewReader(data))
+	cr := &countReader{r: r, lmt: lim.MaxInputBytes()}
+	sc := bufio.NewScanner(cr)
 	sc.Buffer(make([]byte, 0, 64*1024), lim.MaxLineBytes)
 
 	var cur [3]Vec3
@@ -153,6 +161,10 @@ func parseASCIIStl(data []byte, lim Limits, crease float64) (*Mesh, error) {
 		inFacet = false
 		if nverts != 3 {
 			return errErr("STL facet has %d vertices (ASCII STL needs exactly 3)", nverts)
+		}
+		if len(b.m.Tris) >= lim.MaxTriangles {
+			return errErr("STL has more triangles than the limit of %d (see --max-triangles)",
+				lim.MaxTriangles)
 		}
 		var idx [3]uint32
 		for k := 0; k < 3; k++ {
@@ -228,6 +240,9 @@ func parseASCIIStl(data []byte, lim Limits, crease float64) (*Mesh, error) {
 		}
 		return nil, errErr("cannot read STL: %v", err)
 	}
+	if cr.n >= cr.lmt {
+		return nil, errErr("input too large for the allowed triangle count (see --max-triangles)")
+	}
 	if err := closeFacet(); err != nil {
 		return nil, err
 	}
@@ -235,6 +250,36 @@ func parseASCIIStl(data []byte, lim Limits, crease float64) (*Mesh, error) {
 		return nil, errErr("not an ASCII STL")
 	}
 	return b.finish(crease)
+}
+
+// parseBinarySTLStream reads exactly one binary STL from r: an 84-byte header
+// followed by exactly the declared number of 50-byte records. The declared
+// count is validated before any bulk read and trailing data is ignored, so an
+// endless or hostile stream cannot exhaust memory.
+func parseBinarySTLStream(r io.Reader, name string, lim Limits, crease float64) (*Mesh, error) {
+	var hdr [84]byte
+	if _, err := io.ReadFull(r, hdr[:]); err != nil {
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			return nil, errErr("%s: too little data for a binary STL", sanitizeForPrint(name))
+		}
+		return nil, errErr("%s: cannot read: %v", sanitizeForPrint(name), err)
+	}
+	count := int64(binary.LittleEndian.Uint32(hdr[80:84]))
+	if count == 0 {
+		return nil, errErr("%s: STL has no triangles", sanitizeForPrint(name))
+	}
+	if count > int64(lim.MaxTriangles) {
+		return nil, errErr("STL has %d triangles, more than the limit of %d (see --max-triangles)",
+			count, lim.MaxTriangles)
+	}
+	data := make([]byte, 84, 84+int(count)*50)
+	copy(data, hdr[:])
+	body := make([]byte, int(count)*50)
+	if _, err := io.ReadFull(r, body); err != nil {
+		return nil, errErr("%s: truncated binary STL (wanted %d records)", sanitizeForPrint(name), count)
+	}
+	data = append(data, body...)
+	return parseBinarySTL(data, lim, crease)
 }
 
 func parseSTLFloat(s string) (float64, error) {

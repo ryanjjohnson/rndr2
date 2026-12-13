@@ -81,6 +81,14 @@ func decideAndParseSTL(data []byte, name string, lim Limits, crease float64) (*M
 	if ascii {
 		return parseASCIIStl(data, lim, crease)
 	}
+	// The head-based detector can misfile an OBJ as STL when the face lines
+	// all sit beyond the detection window (a 39 MB real-world OBJ had 250k
+	// vertices before its first face). The full buffer is here, so re-check
+	// the OBJ rules over all of it — but only for text: binary record data
+	// must keep reporting the format it failed as.
+	if looksOBJ(data) && printableFrac(data[:minLen(len(data), 1<<20)]) >= objTextFrac {
+		return parseOBJ(bytes.NewReader(data), name, lim, crease)
+	}
 	return nil, errErr("%s: unrecognised model format", sanitizeForPrint(name))
 }
 
@@ -280,6 +288,108 @@ func parseBinarySTLStream(r io.Reader, name string, lim Limits, crease float64) 
 	}
 	data = append(data, body...)
 	return parseBinarySTL(data, lim, crease)
+}
+
+// objScanWindow bounds how far a stream misfiled as binary STL is scanned
+// for OBJ evidence. The scan buffers what it reads, so the window is the
+// memory cost of the rescue: 64 MiB covers every real-world model seen (the
+// worst found has its first face 24 MiB in) and stays modest for hostile
+// streams, which are refused after the scan without further allocation. A
+// model whose first face sits beyond the window still loads from a file,
+// where the whole input is read and re-checked.
+const objScanWindow = 64 << 20
+
+// objTextFrac is the fraction of printable text data misfiled as binary STL
+// must show before it is re-read as OBJ. Real OBJ files are essentially all
+// printable; binary record data is mostly non-printable floats.
+const objTextFrac = 0.95
+
+// printableFrac is the fraction of bytes that are printable text or newline,
+// carriage return or tab.
+func printableFrac(b []byte) float64 {
+	if len(b) == 0 {
+		return 0
+	}
+	n := 0
+	for _, c := range b {
+		if c == '\n' || c == '\r' || c == '\t' || (c >= 0x20 && c <= 0x7e) {
+			n++
+		}
+	}
+	return float64(n) / float64(len(b))
+}
+
+// misfiledObjStream rescues an OBJ that detection filed as binary STL because
+// its face lines all sat beyond the detection window. br sits before an
+// impossible binary header (peeked, not consumed). It reads a bounded prefix
+// and requires both a line opening a face ("f" then space or tab at the line
+// start) and overwhelmingly printable text, which binary record data never
+// is. On success it parses the whole stream, prefix first; on any doubt it
+// has consumed nothing and reports false, so the caller's binary path emits
+// the original error. A parse error of a stream that is clearly OBJ is
+// reported instead, because it is the more truthful failure.
+func misfiledObjStream(br *bufio.Reader, lim Limits, crease float64) (*Mesh, error, bool) {
+	const chunk = 32 << 10
+	const (
+		stLineStart = iota // expecting the first byte of a line
+		stMidLine          // anywhere else in a line
+		stAfterF           // the line's first byte was 'f'
+	)
+	var buf []byte
+	tmp := make([]byte, chunk)
+	scanned, printable := 0, 0
+	found := false
+	state := stLineStart
+	for scanned < objScanWindow {
+		want := objScanWindow - scanned
+		if want > chunk {
+			want = chunk
+		}
+		n, err := br.Read(tmp[:want])
+		if n > 0 {
+			buf = append(buf, tmp[:n]...)
+			scanned += n
+			for _, c := range tmp[:n] {
+				if c == '\n' || c == '\r' || c == '\t' || (c >= 0x20 && c <= 0x7e) {
+					printable++
+				}
+				switch state {
+				case stLineStart:
+					if c == '\n' {
+						break
+					}
+					state = stMidLine
+					if c == 'f' {
+						state = stAfterF
+					}
+				case stMidLine:
+					if c == '\n' {
+						state = stLineStart
+					}
+				case stAfterF:
+					if c == ' ' || c == '\t' {
+						found = true
+					}
+					if c == '\n' {
+						state = stLineStart
+					} else {
+						state = stMidLine
+					}
+				}
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	if !found || scanned == 0 || float64(printable)/float64(scanned) < objTextFrac {
+		return nil, nil, false
+	}
+	m, err := parseOBJ(io.MultiReader(bytes.NewReader(buf), br), "-", lim, crease)
+	if err != nil {
+		return nil, err, true
+	}
+	return m, nil, true
 }
 
 func parseSTLFloat(s string) (float64, error) {

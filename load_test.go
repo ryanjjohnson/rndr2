@@ -52,6 +52,40 @@ func TestLoadContentDetectsOBJInSTLNamedFile(t *testing.T) {
 	}
 }
 
+func TestLoadContentOBJWithFacesBeyondDetectionWindow(t *testing.T) {
+	// Real-world failure: a 39 MB OBJ had ~250k vertex lines before its
+	// first face, so the 64 KiB detection head held no "f" line and the
+	// file was misfiled as binary STL. The decideAndParseSTL fallback must
+	// re-check the OBJ rules over the whole buffer.
+	var b strings.Builder
+	b.WriteString(strings.Repeat("v 1 2 3\n", 9000)) // > 64 KiB of vertices
+	b.WriteString("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 9001 9002 9003\n")
+	data := b.String()
+	if len(data) <= DefaultLimits().StdinPeek {
+		t.Fatalf("test data too small: %d bytes", len(data))
+	}
+	if got := detectFormat([]byte(data[:DefaultLimits().StdinPeek])); got == fmtOBJ {
+		t.Fatal("head detection should not see the face line; test no longer exercises the fallback")
+	}
+	m, err := loadModelContent(strings.NewReader(data), "late.obj", &Options{limits: DefaultLimits(), crease: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Tris) != 1 {
+		t.Fatalf("want 1 triangle, got %d", len(m.Tris))
+	}
+	// The stdin path shares the fallback; check it end to end too.
+	sys := newFakeSystem()
+	sys.stdin = strings.NewReader(data)
+	m2, err := loadModelStdin(sys, stdinOpts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m2.Tris) != 1 {
+		t.Fatalf("stdin: want 1 triangle, got %d", len(m2.Tris))
+	}
+}
+
 func TestLoadContentBinarySTLWithTrailingGarbage(t *testing.T) {
 	// A file is strict: trailing bytes break the 84+50n layout and the data
 	// has no ASCII markers, so it must be refused.
@@ -112,6 +146,22 @@ func TestStdinBinarySTLHugeCountRejectedFast(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "limit") {
 		t.Fatalf("error should mention the limit: %v", err)
+	}
+}
+
+func TestStdinFiniteTextStreamGetsCountError(t *testing.T) {
+	// A finite stream of text with an impossible binary count: the OBJ
+	// evidence scan consumes it and finds nothing, so the refusal must
+	// still be the count-limit error the binary path would give — not
+	// "too little data" from a stream the scan already drained.
+	sys := newFakeSystem()
+	sys.stdin = strings.NewReader(strings.Repeat("y\n", 120000)) // 240 KiB
+	_, err := loadModelStdin(sys, stdinOpts())
+	if err == nil {
+		t.Fatal("expected refusal")
+	}
+	if !strings.Contains(err.Error(), "more than the limit") {
+		t.Fatalf("want the count-limit error, got: %v", err)
 	}
 }
 

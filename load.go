@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"encoding/binary"
 	"io"
 )
 
@@ -49,7 +50,15 @@ func detectFormat(head []byte) formatKind {
 // line, the minimum an OBJ needs to describe geometry.
 func looksOBJ(head []byte) bool {
 	sawV, sawF := false, false
-	for _, line := range bytes.Split(head, []byte("\n")) {
+	// Iterate line by line instead of splitting the whole buffer: the OBJ
+	// fallback in decideAndParseSTL scans up to the full input cap.
+	for len(head) > 0 {
+		var line []byte
+		if i := bytes.IndexByte(head, '\n'); i >= 0 {
+			line, head = head[:i], head[i+1:]
+		} else {
+			line, head = head, nil
+		}
 		line = bytes.TrimSpace(line)
 		if len(line) < 2 || line[0] == '#' {
 			continue
@@ -117,6 +126,28 @@ func loadModelStdin(sys System, opts *Options) (*Mesh, error) {
 	case fmtSTLText:
 		return parseASCIIStlStream(br, lim, opts.crease)
 	default:
+		// The binary stream validates its header before consuming any
+		// records, so a lying count on an endless stream is refused
+		// fast. But detection can misfile an OBJ whose face lines all
+		// sit beyond the window: peek the header first, and if the
+		// triangle count is impossible, scan a bounded prefix for OBJ
+		// evidence before streaming records.
+		if h, perr := br.Peek(84); perr == nil {
+			if n := int64(binary.LittleEndian.Uint32(h[80:84])); n > int64(lim.MaxTriangles) {
+				if m, em, isObj := misfiledObjStream(br, lim, opts.crease); isObj {
+					if em != nil {
+						return nil, em
+					}
+					return m, nil
+				}
+				// The scan consumed the stream, so the binary parser
+				// cannot re-read its header; report the error it would
+				// have reported, since an impossible count always
+				// fails there before any record is read.
+				return nil, errErr("STL has %d triangles, more than the limit of %d (see --max-triangles)",
+					n, lim.MaxTriangles)
+			}
+		}
 		return parseBinarySTLStream(br, "-", lim, opts.crease)
 	}
 }

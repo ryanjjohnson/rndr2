@@ -166,6 +166,12 @@ func FuzzBinaryStl(f *testing.F) {
 func FuzzOBJ(f *testing.F) {
 	allSeeds(f, "testdata/crystal.obj")
 	f.Add([]byte("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"))
+	// Regression: a real 39 MB OBJ had every face beyond the 64 KiB
+	// detection window; the fallback in decideAndParseSTL must catch it.
+	var late strings.Builder
+	late.WriteString(strings.Repeat("v 1 2 3\n", 9000))
+	late.WriteString("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 9001 9002 9003\n")
+	f.Add([]byte(late.String()))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		m, err := parseOBJ(bytes.NewReader(data), "fuzz.obj", DefaultLimits(), 30)
 		if err != nil {
